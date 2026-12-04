@@ -340,6 +340,48 @@ class NightlyMaintenanceTests(unittest.TestCase):
         self.assertIn("maintenance-update", cmds2)
         self.assertFalse(out2["tvMaintenance"]["wokeFromStandby"])
 
+    def test_check_tv_bootstrap_guard_restores_missing_stage(self):
+        import base64
+        import hashlib
+        import json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            backup = base / "state" / "tv-bootstrap-backup"
+            backup.mkdir(parents=True, exist_ok=True)
+            ra_body = b"// test resident_activate\n"
+            ra_sha = hashlib.sha256(ra_body).hexdigest()
+            bundle = {
+                "schema": 1,
+                "files": [
+                    {
+                        "path": "/var/lib/local.owner.r2d2mic/local-capture/resident-stage/resident_activate.js",
+                        "mode": 0o700,
+                        "bytes": len(ra_body),
+                        "sha256": ra_sha,
+                        "base64": base64.b64encode(ra_body).decode("ascii"),
+                    }
+                ],
+            }
+            (backup / "open.html").write_text(
+                '<script>dl("bootstrap-package.json");dl("bootstrap.js");</script>',
+                encoding="utf-8",
+            )
+            (backup / "bootstrap.js").write_text(
+                f"if (diskSha === '{ra_sha}') return;\n",
+                encoding="utf-8",
+            )
+            (backup / "bundle.json").write_text(json.dumps(bundle), encoding="utf-8")
+
+            res = nm.check_tv_bootstrap_guard(
+                base_dir=base,
+                socket_path=base / "pair" / "pair.sock",
+            )
+            self.assertTrue(res["ok"])
+            self.assertTrue(res["restored"])
+            self.assertEqual(res["status"], "restored_from_backup")
+            self.assertTrue((base / "tv-stage" / "bootstrap" / "bundle.json").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()
