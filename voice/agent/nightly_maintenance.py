@@ -360,6 +360,42 @@ def orchestrate_tv_maintenance(
     }
 
 
+def check_tv_bootstrap_guard(base_dir=DEFAULT_BASE_DIR, socket_path=DEFAULT_CTL_SOCKET):
+    guard_candidates = [
+        Path(__file__).resolve().parent / "tv_bootstrap_guard.py",
+        Path(base_dir) / "state" / "tv_bootstrap_guard.py",
+    ]
+    guard_path = next((p for p in guard_candidates if p.is_file()), None)
+    if guard_path is None:
+        return {"ok": False, "status": "guard_not_installed"}
+    try:
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(guard_path),
+                "--stage-dir",
+                str(Path(base_dir) / "tv-stage" / "bootstrap"),
+                "--backup-dir",
+                str(Path(base_dir) / "state" / "tv-bootstrap-backup"),
+                "--ctl-socket",
+                str(socket_path),
+                "--ensure",
+                "--heal-service",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=25.0,
+            check=False,
+        )
+        parsed = json.loads((proc.stdout or "").strip() or "{}")
+        if isinstance(parsed, dict) and parsed:
+            return parsed
+        return {"ok": proc.returncode == 0, "status": "unknown"}
+    except Exception as exc:
+        return {"ok": False, "status": "guard_error", "error": type(exc).__name__}
+
+
 def run_maintenance(
     mode="update",
     wait_seconds=90.0,
@@ -370,6 +406,7 @@ def run_maintenance(
     started_utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
+    tv_bootstrap = check_tv_bootstrap_guard(base_dir=Path(maint_dir).parent, socket_path=socket_path)
     spark_browser = check_spark_chromium()
     units = check_systemd_units()
     known_macs = load_known_tv_macs(maint_dir)
@@ -391,6 +428,7 @@ def run_maintenance(
         "mode": mode,
         "sparkUnits": units,
         "sparkBrowser": spark_browser,
+        "tvBootstrap": tv_bootstrap,
         "tvResident": outcome["residentSummary"],
         "tvMaintenance": outcome["tvMaintenance"],
     }
